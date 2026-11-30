@@ -603,12 +603,13 @@ class MainForm : FluentForm
     readonly bool devMode;   // --config: edit that file only; never touch Wallpaper Engine's processes
     readonly History history;
     readonly JsonSettings settings = JsonSettings.NextToExecutable();
-    readonly ComboBox combo;
-    readonly SurfacePanel comboPanel;
+    readonly CheckedListBox list;
+    readonly SurfacePanel listPanel;
     readonly ButtonBar buttonBar;
     readonly IconButton shuffle, undo, theme;
     readonly StatusLabel status;
     WeConfig cfg;
+    bool loading;
 
     public MainForm(string configPath, bool devMode, string historyPath)
     {
@@ -622,32 +623,33 @@ class MainForm : FluentForm
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9);
         Text = "Wallpaper Playlist Shuffler";
-        ClientSize = new Size(560, 120);
-        MinimumSize = new Size(200, 120);
+        ClientSize = new Size(560, 260);
+        MinimumSize = new Size(200, 200);
         StartPosition = FormStartPosition.CenterScreen;
         MinimizeBox = false;
         MaximizeBox = false;
 
-        var label = new GlassLabel { Text = "Playlist:", Location = new Point(12, 12) };
+        var label = new GlassLabel { Text = "Playlists to shuffle:", Location = new Point(12, 12) };
 
-        combo = new ComboBox
+        list = new CheckedListBox
         {
-            DropDownStyle = ComboBoxStyle.DropDownList,
+            CheckOnClick = true,
+            BorderStyle = BorderStyle.None,
+            IntegralHeight = false,
             Font = new Font("Segoe UI", 10),
-            Dock = DockStyle.Top,
-            MaxDropDownItems = 16,
+            Dock = DockStyle.Fill,
         };
-        comboPanel = new SurfacePanel
+        listPanel = new SurfacePanel
         {
             Location = new Point(12, 34),
-            Size = new Size(404, 34),
-            Padding = new Padding(6, 4, 6, 0),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            Size = new Size(404, 170),
+            Padding = new Padding(8, 6, 4, 6),
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
         };
-        comboPanel.Controls.Add(combo);
+        listPanel.Controls.Add(list);
 
-        shuffle = new IconButton { Icon = ShuffleIcon, ToolTipText = "Randomize this playlist (closes Wallpaper Engine, shuffles, restarts it)" };
-        undo = new IconButton { Icon = Icons.Undo, ToolTipText = "Undo the last shuffle of this playlist" };
+        shuffle = new IconButton { Icon = ShuffleIcon };
+        undo = new IconButton { Icon = Icons.Undo };
         theme = new IconButton();
         buttonBar = new ButtonBar
         {
@@ -660,17 +662,16 @@ class MainForm : FluentForm
 
         status = new StatusLabel
         {
-            Location = new Point(12, 78),
-            Size = new Size(536, 34),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+            Location = new Point(12, 212),
+            Size = new Size(536, 40),
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
         };
 
-        Controls.AddRange(new Control[] { label, comboPanel, buttonBar, status });
-        SolidContent = comboPanel;
+        Controls.AddRange(new Control[] { label, listPanel, buttonBar, status });
+        SolidContent = listPanel;
         ResumeLayout();
 
         ThemeChanged += OnThemeChanged;
-        combo.HandleCreated += delegate { ApplyComboTheme(); };
         ThemeMode = settings.GetEnum("theme", ThemeMode.System);
 
         theme.Click += delegate
@@ -680,13 +681,19 @@ class MainForm : FluentForm
         };
         shuffle.Click += delegate { Run(false); };
         undo.Click += delegate { Run(true); };
-        combo.SelectedIndexChanged += delegate
+        // ItemCheck fires before the item's state changes, so look at the list afterwards
+        list.ItemCheck += delegate
         {
-            if (cfg != null && combo.SelectedIndex >= 0) settings.Set("playlist", cfg.Playlists[combo.SelectedIndex].Name);
-            ShowPlaylistInfo();
+            if (loading) return;
+            BeginInvoke(new Action(delegate
+            {
+                settings.Set("checked", string.Join("\n", CheckedNames().ToArray()));
+                RefreshState();
+            }));
         };
 
-        LoadConfig(settings.GetString("playlist", null));
+        string saved = settings.GetString("checked", settings.GetString("playlist", ""));
+        LoadConfig(new HashSet<string>(saved.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)));
     }
 
     // Two arrows crossing
@@ -707,20 +714,15 @@ class MainForm : FluentForm
     {
         theme.Icon = ThemeMode == ThemeMode.Dark ? Icons.Moon : ThemeMode == ThemeMode.Light ? (IconPainter)Icons.Sun : Icons.Monitor;
         theme.ToolTipText = "Theme: " + ThemeMode;
-        ApplyComboTheme();
-    }
-
-    void ApplyComboTheme()
-    {
-        combo.BackColor = Palette.Surface;
-        combo.ForeColor = Palette.Text;
-        if (combo.IsHandleCreated) Native.SetWindowTheme(combo.Handle, IsDark ? "DarkMode_CFD" : null, null);
+        list.BackColor = Palette.Surface;
+        list.ForeColor = Palette.Text;
+        SystemTheme.ApplyToControl(list, IsDark);
     }
 
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        MinimumSize = new Size(Width * 2 / 3, Height);
+        MinimumSize = new Size(Width * 2 / 3, Height * 3 / 4);
     }
 
     void SetStatus(string text, bool error)
@@ -729,10 +731,19 @@ class MainForm : FluentForm
         status.IsError = error;
     }
 
-    // (Re)reads config.json into the dropdown
-    void LoadConfig(string select)
+    List<string> CheckedNames()
     {
-        combo.Items.Clear();
+        var names = new List<string>();
+        if (cfg == null) return names;
+        foreach (int i in list.CheckedIndices) names.Add(cfg.Playlists[i].Name);
+        return names;
+    }
+
+    // (Re)reads config.json into the list, checking the playlists with these names
+    void LoadConfig(HashSet<string> check)
+    {
+        loading = true;
+        list.Items.Clear();
         try
         {
             cfg = WeConfig.Load(configPath);
@@ -740,27 +751,36 @@ class MainForm : FluentForm
         catch (Exception ex)
         {
             cfg = null;
+            loading = false;
             shuffle.Enabled = undo.Enabled = false;
             SetStatus("Couldn't read " + configPath + ": " + ex.Message, true);
             return;
         }
-        foreach (Playlist p in cfg.Playlists) combo.Items.Add(p.Name);
-        int index = cfg.Playlists.FindIndex(p => p.Name == select);
-        combo.SelectedIndex = index >= 0 ? index : (cfg.Playlists.Count > 0 ? 0 : -1);
-        if (cfg.Playlists.Count == 0) { shuffle.Enabled = undo.Enabled = false; SetStatus("No playlists found.", true); }
-        else ShowPlaylistInfo();
+        foreach (Playlist p in cfg.Playlists)
+            list.Items.Add(p.Name + "   (" + p.Items.Children.Count + (p.Order == "random" ? ", plays random)" : ")"), check.Contains(p.Name));
+        loading = false;
+        RefreshState();
     }
 
-    void ShowPlaylistInfo()
+    void RefreshState()
     {
-        if (cfg == null || combo.SelectedIndex < 0) return;
-        Playlist p = cfg.Playlists[combo.SelectedIndex];
-        int saved = history.Count(p.Name);
-        shuffle.Enabled = true;
-        undo.Enabled = saved > 0;
-        undo.ToolTipText = saved > 0 ? "Undo the last shuffle of this playlist (" + saved + " saved); closes and restarts Wallpaper Engine" : "Nothing to undo for this playlist";
-        string text = p.Items.Children.Count + " wallpapers.";
-        if (p.Order == "random") text += " This playlist plays in Random order, so its list order has no effect until you set it to Sorted.";
+        if (cfg == null) return;
+        var names = CheckedNames();
+        int undoable = names.Count(n => history.Count(n) > 0);
+        shuffle.Enabled = names.Count > 0;
+        undo.Enabled = undoable > 0;
+        shuffle.ToolTipText = "Shuffle the checked playlists (closes Wallpaper Engine, then starts it again)";
+        undo.ToolTipText = undoable > 0
+            ? "Undo the last shuffle of the checked playlists (" + undoable + " with history); closes and restarts Wallpaper Engine"
+            : "Nothing to undo for the checked playlists";
+
+        if (cfg.Playlists.Count == 0) { SetStatus("No playlists found.", true); return; }
+        string text = names.Count == 0
+            ? "Check the playlists to shuffle."
+            : names.Count + (names.Count == 1 ? " playlist" : " playlists") + " checked.";
+        var random = cfg.Playlists.Where(p => p.Order == "random" && names.Contains(p.Name)).Select(p => p.Name).ToList();
+        if (random.Count > 0)
+            text += " Wallpaper Engine plays " + string.Join(", ", random.ToArray()) + " in Random order, which ignores the list order until set to Sorted.";
         SetStatus(text, false);
     }
 
@@ -773,7 +793,7 @@ class MainForm : FluentForm
     }
 
     // Reorders the playlist in the file as it is now (not as it was when the window opened)
-    string Apply(int index, string name, bool undoLast)
+    void Apply(int index, string name, bool undoLast)
     {
         WeConfig fresh = WeConfig.Load(configPath);
         Playlist p = index < fresh.Playlists.Count && fresh.Playlists[index].Name == name
@@ -793,54 +813,76 @@ class MainForm : FluentForm
 
         int copies;
         string text = fresh.Reorder(p, order, out copies);
-        BackupConfig();
         WeConfig.Save(configPath, text, fresh.Bom);
         if (undoLast) history.DropLatest(name); else history.Push(name, current);
 
-        return (undoLast ? "Restored the previous order of \"" : "Shuffled \"") + name + "\" (" + current.Count + " wallpapers).";
     }
 
     // Wallpaper Engine ignores edits to config.json while it runs and writes its own copy back when it closes,
-    // so it is closed, the file is edited, and it is started again
+    // so it is closed once, every checked playlist is edited, and it is started again
     void Run(bool undoLast)
     {
-        if (cfg == null || combo.SelectedIndex < 0) return;
-        int index = combo.SelectedIndex;
-        string name = cfg.Playlists[index].Name;
+        if (cfg == null) return;
+        var targets = new List<KeyValuePair<int, string>>();
+        foreach (int i in list.CheckedIndices)
+        {
+            string name = cfg.Playlists[i].Name;
+            if (!undoLast || history.Count(name) > 0) targets.Add(new KeyValuePair<int, string>(i, name));
+        }
+        if (targets.Count == 0) return;
+        var checkedBefore = new HashSet<string>(CheckedNames());
 
         Cursor = Cursors.WaitCursor;
         shuffle.Enabled = undo.Enabled = false;
-        string message;
-        bool error = false;
+        var done = new List<string>();
+        var failed = new List<string>();
         var running = new List<WeProcess>();
         try
         {
             if (!devMode) running = WallpaperEngine.Running(folder);
             if (running.Count > 0) WallpaperEngine.Stop(running);
-            message = Apply(index, name, undoLast);
+            BackupConfig();
+            foreach (KeyValuePair<int, string> target in targets)
+            {
+                try
+                {
+                    Apply(target.Key, target.Value, undoLast);
+                    done.Add(target.Value);
+                }
+                catch (Exception ex)
+                {
+                    failed.Add(target.Value + ": " + ex.Message);
+                }
+            }
         }
         catch (Exception ex)
         {
-            message = "Failed: " + ex.Message;
-            error = true;
+            failed.Add(ex.Message);
         }
+
+        string message = "";
+        if (done.Count > 0)
+            message = (undoLast ? "Restored the previous order of " : "Shuffled ")
+                + (done.Count == 1 ? "\"" + done[0] + "\"" : done.Count + " playlists") + ". ";
+        if (failed.Count > 0) message += "Failed: " + string.Join("; ", failed.ToArray()) + ". ";
+        bool error = failed.Count > 0;
         // Start it again even if the edit failed, so the wallpapers come back
         if (running.Count > 0)
         {
             try
             {
                 WallpaperEngine.Restart(folder, running);
-                message += " Wallpaper Engine restarted.";
+                message += "Wallpaper Engine restarted.";
             }
             catch (Exception ex)
             {
-                message += " Couldn't restart Wallpaper Engine: " + ex.Message;
+                message += "Couldn't restart Wallpaper Engine: " + ex.Message;
                 error = true;
             }
         }
         Cursor = Cursors.Default;
-        LoadConfig(name);
-        SetStatus(message, error);
+        LoadConfig(checkedBefore);
+        SetStatus(message.Trim(), error);
     }
 }
 

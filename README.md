@@ -13,12 +13,12 @@ Reordering a big list by dragging it in Wallpaper Engine's UI is tedious. This t
 
 ## Use
 
-1. Pick a playlist in the dropdown and press **Shuffle**. It closes Wallpaper Engine, shuffles the playlist, and starts Wallpaper Engine again.
-2. **Undo** restores the order from before the last shuffle of that playlist, in case you shuffled one you had arranged by hand. Up to 10 shuffles per playlist are kept, and they survive restarts. Wallpapers added since the shuffle go to the end.
+1. Check the playlists to shuffle and press **Shuffle**. It closes Wallpaper Engine once, shuffles every checked playlist, and starts Wallpaper Engine again. Your checks are remembered.
+2. **Undo** restores the order from before the last shuffle of each checked playlist (the same close, edit, restart), in case you shuffled one you had arranged by hand. Up to 10 shuffles per playlist are kept, and they survive restarts. Wallpapers added since the shuffle go to the end.
 
 Wallpaper Engine has to be closed for this to work: it keeps its own copy of the config in memory, ignores changes to the file while it runs, and writes its copy back when it exits. There is no quit command in its command line, so its processes are ended and the engine is started again with the same arguments. The Wallpaper Engine window isn't reopened.
 
-A playlist set to Random in Wallpaper Engine ignores its list order; the window says so.
+A playlist set to Random in Wallpaper Engine ignores its list order; the list marks those, and the window says so when one is checked.
 
 ## How it works
 

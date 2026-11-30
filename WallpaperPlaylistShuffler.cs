@@ -27,6 +27,11 @@ using Microsoft.Win32;
 static class Native
 {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder name, int maxCount);
+    [DllImport("user32.dll")] public static extern bool PostThreadMessage(uint threadId, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
 }
 
@@ -473,10 +478,50 @@ static class WallpaperEngine
         return list;
     }
 
-    // Wallpaper Engine has no quit command, so its processes are ended
+    static bool Alive(WeProcess wp)
+    {
+        try
+        {
+            using (Process p = Process.GetProcessById(wp.Id)) return !p.HasExited;
+        }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    // The thread that owns one of the engine's hidden windows, i.e. the one running its message loop
+    static uint WindowThread(uint pid, string className)
+    {
+        uint thread = 0;
+        Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lParam)
+        {
+            uint owner;
+            uint t = Native.GetWindowThreadProcessId(hwnd, out owner);
+            if (owner == pid)
+            {
+                var name = new StringBuilder(256);
+                Native.GetClassName(hwnd, name, 256);
+                if (name.ToString() == className) thread = t;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return thread;
+    }
+
+    // Quits the way the tray menu's Quit does. Wallpaper Engine has no quit command and its tray menu can't be
+    // reached reliably (the taskbar may be auto-hidden), so the engine's message loop is ended with WM_QUIT: it
+    // shuts down normally, and the UI processes go with it. Ending the processes instead leaves the
+    // HKCU\Software\WallpaperEngine\faultyShutdown flag set, and Wallpaper Engine then shows its "did not shut
+    // down correctly" Safe Start dialog on the next start. Anything still running after 10 s is ended.
     public static void Stop(List<WeProcess> processes)
     {
-        foreach (WeProcess wp in processes)
+        foreach (WeProcess wp in processes.Where(p => p.IsEngine))
+        {
+            uint thread = WindowThread((uint)wp.Id, "WPEEventWindow");
+            if (thread != 0) Native.PostThreadMessage(thread, 0x0012, IntPtr.Zero, IntPtr.Zero); // WM_QUIT
+        }
+        for (int i = 0; i < 50 && processes.Any(Alive); i++) Thread.Sleep(200);
+
+        foreach (WeProcess wp in processes.Where(Alive))
         {
             try
             {

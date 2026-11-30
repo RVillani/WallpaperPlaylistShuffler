@@ -16,7 +16,9 @@ Reordering a big list by dragging it in Wallpaper Engine's UI is tedious. This t
 1. Check the playlists to shuffle and press **Shuffle**. It closes Wallpaper Engine once, shuffles every checked playlist, and starts Wallpaper Engine again. Your checks are remembered.
 2. **Undo** restores the order from before the last shuffle of each checked playlist (the same close, edit, restart), in case you shuffled one you had arranged by hand. Up to 10 shuffles per playlist are kept, and they survive restarts. Wallpapers added since the shuffle go to the end.
 
-Wallpaper Engine has to be closed for this to work: it keeps its own copy of the config in memory, ignores changes to the file while it runs, and writes its copy back when it exits. There is no quit command in its command line, so its processes are ended and the engine is started again with the same arguments. The Wallpaper Engine window isn't reopened.
+Wallpaper Engine has to be closed for this to work: it keeps its own copy of the config in memory, ignores changes to the file while it runs, and writes its copy back when it exits.
+
+It is closed the way the tray menu's **Quit** closes it, so its "did not shut down correctly" Safe Start dialog doesn't appear on the next start and "Protect against crashes" can stay on. There is no quit command in its command line and its tray menu can't be reached reliably (the taskbar may be auto-hidden), so the engine's message loop is ended with `WM_QUIT`: it shuts down normally and takes its UI processes with it. (Ending the processes instead leaves the `HKCU\Software\WallpaperEngine\faultyShutdown` flag set, which is what triggers that dialog.) Anything still running after 10 seconds is ended. Then the engine is started again with the same arguments; the Wallpaper Engine window isn't reopened.
 
 A playlist set to Random in Wallpaper Engine ignores its list order; the list marks those, and the window says so when one is checked.
 

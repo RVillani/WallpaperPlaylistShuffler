@@ -1,0 +1,7 @@
+# Built by Install.cmd
+*.exe
+
+# Saved next to the exe: settings, undo history, config.json backups
+WallpaperPlaylistShuffler.json
+WallpaperPlaylistShuffler.history.json
+backups/
